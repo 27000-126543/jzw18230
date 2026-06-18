@@ -23,7 +23,7 @@ interface InsuranceStore {
 
   login: (userId: string) => void
   logout: () => void
-  createClaim: (claim: Omit<Claim, 'id' | 'createdAt' | 'updatedAt' | 'statusHistory' | 'documents' | 'surveys' | 'currentStatus'>) => void
+  createClaim: (claim: Omit<Claim, 'id' | 'createdAt' | 'updatedAt' | 'statusHistory' | 'documents' | 'surveys' | 'currentStatus' | 'specialistId'> & { documents: Omit<Document, 'id' | 'uploadedAt'>[] }) => void
   updateClaimStatus: (claimId: string, newStatus: ClaimStatusType, remark: string) => void
   addDocument: (claimId: string, doc: Omit<Document, 'id' | 'uploadedAt'>) => void
   markDocumentMissing: (claimId: string, docId: string, note: string) => void
@@ -69,6 +69,14 @@ export const useInsuranceStore = create<InsuranceStore>((set, get) => ({
       remark: '提交理赔申请',
       createdAt: now,
     }
+    const assignedSpecialist = get().users.find(
+      (u) => u.role === 'specialist' && u.insuranceTypeId === claim.insuranceTypeId
+    )
+    const documents: Document[] = claim.documents.map((doc) => ({
+      ...doc,
+      id: generateId(),
+      uploadedAt: now,
+    }))
     const newClaim: Claim = {
       ...claim,
       id: claimId,
@@ -76,24 +84,37 @@ export const useInsuranceStore = create<InsuranceStore>((set, get) => ({
       createdAt: now,
       updatedAt: now,
       statusHistory: [statusRecord],
-      documents: [],
+      documents,
       surveys: [],
+      specialistId: assignedSpecialist?.id,
+    }
+    const notifications: Notification[] = [
+      {
+        id: generateId(),
+        claimId,
+        userId: claim.userId,
+        type: 'STATUS_CHANGE',
+        title: '理赔申请已提交',
+        content: `您的理赔案件(${claimId})已提交成功，已分配给${assignedSpecialist?.name ?? '待分配专员'}受理`,
+        isRead: false,
+        createdAt: now,
+      },
+    ]
+    if (assignedSpecialist) {
+      notifications.push({
+        id: generateId(),
+        claimId,
+        userId: assignedSpecialist.id,
+        type: 'STATUS_CHANGE',
+        title: '新理赔案件待审核',
+        content: `您有新的理赔案件(${claimId})待审核，请及时处理`,
+        isRead: false,
+        createdAt: now,
+      })
     }
     set((state) => ({
       claims: [...state.claims, newClaim],
-      notifications: [
-        ...state.notifications,
-        {
-          id: generateId(),
-          claimId,
-          userId: claim.userId,
-          type: 'STATUS_CHANGE',
-          title: '理赔申请已提交',
-          content: `您的理赔案件(${claimId})已提交成功，请等待专员受理`,
-          isRead: false,
-          createdAt: now,
-        },
-      ],
+      notifications: [...state.notifications, ...notifications],
     }))
   },
 
@@ -145,13 +166,31 @@ export const useInsuranceStore = create<InsuranceStore>((set, get) => ({
       id: generateId(),
       uploadedAt: now,
     }
-    set((state) => ({
-      claims: state.claims.map((c) =>
-        c.id === claimId
-          ? { ...c, documents: [...c.documents, newDoc], updatedAt: now }
-          : c
-      ),
-    }))
+    set((state) => {
+      const claim = state.claims.find((c) => c.id === claimId)
+      if (!claim) return state
+      const notifications = [...state.notifications]
+      if (claim.specialistId) {
+        notifications.push({
+          id: generateId(),
+          claimId,
+          userId: claim.specialistId,
+          type: 'SUPPLEMENT_REQUEST',
+          title: '材料已补充',
+          content: `理赔案件(${claimId})的申请人已补充材料，请及时审核`,
+          isRead: false,
+          createdAt: now,
+        })
+      }
+      return {
+        claims: state.claims.map((c) =>
+          c.id === claimId
+            ? { ...c, documents: [...c.documents, newDoc], updatedAt: now }
+            : c
+        ),
+        notifications,
+      }
+    })
   },
 
   markDocumentMissing: (claimId, docId, note) => {
@@ -190,19 +229,42 @@ export const useInsuranceStore = create<InsuranceStore>((set, get) => ({
 
   markDocumentReceived: (claimId, docId) => {
     const now = new Date().toISOString()
-    set((state) => ({
-      claims: state.claims.map((c) =>
-        c.id === claimId
-          ? {
-              ...c,
-              documents: c.documents.map((d) =>
-                d.id === docId ? { ...d, isMissing: false, missingNote: undefined } : d
-              ),
-              updatedAt: now,
-            }
-          : c
-      ),
-    }))
+    set((state) => {
+      const claim = state.claims.find((c) => c.id === claimId)
+      if (!claim) return state
+      const updatedDocs = claim.documents.map((d) =>
+        d.id === docId ? { ...d, isMissing: false, missingNote: undefined } : d
+      )
+      const remainingMissing = updatedDocs.filter((d) => d.isMissing).length
+      const notifications = [...state.notifications]
+      if (claim.specialistId) {
+        notifications.push({
+          id: generateId(),
+          claimId,
+          userId: claim.specialistId,
+          type: 'SUPPLEMENT_REQUEST',
+          title: remainingMissing === 0 ? '材料已齐全' : '材料已补充',
+          content:
+            remainingMissing === 0
+              ? `理赔案件(${claimId})的所有材料已齐全，可继续审核`
+              : `理赔案件(${claimId})的申请人已补充材料，还有 ${remainingMissing} 项待补`,
+          isRead: false,
+          createdAt: now,
+        })
+      }
+      return {
+        claims: state.claims.map((c) =>
+          c.id === claimId
+            ? {
+                ...c,
+                documents: updatedDocs,
+                updatedAt: now,
+              }
+            : c
+        ),
+        notifications,
+      }
+    })
   },
 
   assignSpecialist: (claimId, specialistId) => {

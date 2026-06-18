@@ -1,4 +1,4 @@
-import { useState, useMemo } from 'react'
+import { useState, useMemo, useRef, ChangeEvent } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
 import { useInsuranceStore } from '@/store'
 import type { DocumentCategory } from '@/types'
@@ -17,6 +17,10 @@ import {
   AlertTriangle,
   CheckCircle2,
   Camera,
+  Image,
+  File,
+  Trash2,
+  FileCheck,
 } from 'lucide-react'
 
 const STATUS_ORDER: string[] = [
@@ -49,14 +53,35 @@ export default function ClaimDetail() {
   const [bankConfirmed, setBankConfirmed] = useState(false)
   const [supplementDocId, setSupplementDocId] = useState<string | null>(null)
   const [supplementCategory, setSupplementCategory] = useState<DocumentCategory>('OTHER')
-  const [supplementFileName, setSupplementFileName] = useState('')
+  const [supplementFile, setSupplementFile] = useState<File | null>(null)
+  const [supplementFileUrl, setSupplementFileUrl] = useState('')
   const [expandedSurveys, setExpandedSurveys] = useState<Set<string>>(new Set())
   const [decisionExpanded, setDecisionExpanded] = useState(false)
+  const [uploading, setUploading] = useState(false)
+  const supplementFileRef = useRef<HTMLInputElement>(null)
 
   const missingCount = useMemo(
     () => claim?.documents.filter((d) => d.isMissing).length ?? 0,
     [claim]
   )
+
+  const totalDocCount = claim?.documents.length ?? 0
+  const allDocsComplete = missingCount === 0 && totalDocCount > 0
+
+  const fileToBase64 = (file: File): Promise<string> => {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader()
+      reader.readAsDataURL(file)
+      reader.onload = () => resolve(reader.result as string)
+      reader.onerror = reject
+    })
+  }
+
+  const getFileIcon = (type: string) => {
+    if (type.startsWith('image/')) return Image
+    if (type.includes('pdf')) return FileText
+    return File
+  }
 
   const getInsuranceName = (insTypeId: string) =>
     insuranceTypes.find((it) => it.id === insTypeId)?.name ?? '-'
@@ -70,19 +95,33 @@ export default function ClaimDetail() {
     })
   }
 
-  const handleSupplementSubmit = () => {
-    if (!id || !supplementDocId || !supplementFileName.trim()) return
+  const handleSupplementFileSelect = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    if (!file) return
+    setUploading(true)
+    try {
+      const base64 = await fileToBase64(file)
+      setSupplementFile(file)
+      setSupplementFileUrl(base64)
+    } finally {
+      setUploading(false)
+    }
+  }
+
+  const handleSupplementSubmit = async () => {
+    if (!id || !supplementDocId || !supplementFile) return
     addDocument(id, {
       claimId: id,
-      fileName: supplementFileName.trim(),
-      fileUrl: `/uploads/${id}/supplement_${Date.now()}`,
-      fileType: 'application/pdf',
+      fileName: supplementFile.name,
+      fileUrl: supplementFileUrl,
+      fileType: supplementFile.type,
       category: supplementCategory,
       isMissing: false,
     })
     markDocumentReceived(id, supplementDocId)
     setSupplementDocId(null)
-    setSupplementFileName('')
+    setSupplementFile(null)
+    setSupplementFileUrl('')
     setSupplementCategory('OTHER')
   }
 
@@ -133,6 +172,20 @@ export default function ClaimDetail() {
         <div className="mb-6 flex items-center gap-2 rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-amber-800">
           <AlertTriangle className="h-5 w-5 flex-shrink-0" />
           <span className="font-medium">理赔已通过，请确认银行账号</span>
+        </div>
+      )}
+
+      {allDocsComplete && missingCount === 0 && claim.currentStatus !== 'APPROVED' && claim.currentStatus !== 'PAID' && claim.currentStatus !== 'CLOSED' && claim.currentStatus !== 'REJECTED' && (
+        <div className="mb-6 flex items-center gap-2 rounded-lg border border-jade-400 bg-jade-50 px-4 py-3 text-jade-700 animate-pulse-soft">
+          <FileCheck className="h-5 w-5 flex-shrink-0" />
+          <span className="font-medium">材料已齐全，等待专员审核</span>
+        </div>
+      )}
+
+      {missingCount > 0 && (
+        <div className="mb-6 flex items-center gap-2 rounded-lg border border-coral-400 bg-coral-50 px-4 py-3 text-coral-700">
+          <AlertTriangle className="h-5 w-5 flex-shrink-0" />
+          <span className="font-medium">有 {missingCount} 项材料缺失，请及时补充</span>
         </div>
       )}
 
@@ -261,77 +314,141 @@ export default function ClaimDetail() {
             </div>
 
             <div className="space-y-2">
-              {claim.documents.map((doc) => (
-                <div
-                  key={doc.id}
-                  className="rounded-lg border border-gray-100 bg-gray-50 p-3"
-                >
-                  <div className="flex items-center justify-between">
-                    <span className="inline-flex items-center rounded bg-blue-50 px-1.5 py-0.5 text-xs font-medium text-blue-600">
-                      {getDocumentCategoryLabel(doc.category)}
-                    </span>
-                    {doc.isMissing && (
-                      <span className="inline-flex items-center rounded bg-red-50 px-1.5 py-0.5 text-xs font-medium text-red-600">
-                        缺失
-                      </span>
-                    )}
-                  </div>
-                  <p className="mt-1.5 text-sm text-gray-700">{doc.fileName}</p>
-                  <p className="mt-0.5 text-xs text-gray-400">{formatDate(doc.uploadedAt)}</p>
-                  {doc.isMissing && doc.missingNote && (
-                    <p className="mt-1 text-xs text-red-500">{doc.missingNote}</p>
-                  )}
-                  {doc.isMissing && (
-                    supplementDocId === doc.id ? (
-                      <div className="mt-3 space-y-2 rounded-lg border border-amber-200 bg-amber-50 p-3">
-                        <select
-                          value={supplementCategory}
-                          onChange={(e) => setSupplementCategory(e.target.value as DocumentCategory)}
-                          className="select-field text-sm"
-                        >
-                          {Object.entries(DOCUMENT_CATEGORY_LABELS).map(([key, label]) => (
-                            <option key={key} value={key}>{label}</option>
-                          ))}
-                        </select>
-                        <input
-                          type="text"
-                          value={supplementFileName}
-                          onChange={(e) => setSupplementFileName(e.target.value)}
-                          placeholder="输入文件名"
-                          className="input-field text-sm"
+              {claim.documents.map((doc) => {
+                const FileIcon = getFileIcon(doc.fileType)
+                return (
+                  <div
+                    key={doc.id}
+                    className="rounded-lg border border-surface-100 bg-surface-50 p-3"
+                  >
+                    <div className="flex items-start gap-3">
+                      {doc.fileType.startsWith('image/') && doc.fileUrl ? (
+                        <img
+                          src={doc.fileUrl}
+                          alt={doc.fileName}
+                          className="h-14 w-14 rounded-md object-cover shrink-0"
                         />
-                        <div className="flex gap-2">
-                          <button
-                            onClick={handleSupplementSubmit}
-                            disabled={!supplementFileName.trim()}
-                            className="btn-amber px-3 py-1.5 text-xs disabled:opacity-50"
-                          >
-                            提交
-                          </button>
-                          <button
-                            onClick={() => {
-                              setSupplementDocId(null)
-                              setSupplementFileName('')
-                              setSupplementCategory('OTHER')
-                            }}
-                            className="px-3 py-1.5 text-xs text-gray-500 hover:text-gray-700"
-                          >
-                            取消
-                          </button>
+                      ) : (
+                        <div className="h-14 w-14 rounded-md bg-navy-50 flex items-center justify-center shrink-0">
+                          <FileIcon className="h-7 w-7 text-navy-400" />
                         </div>
+                      )}
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-center justify-between">
+                          <span className="badge bg-navy-50 text-navy-500">
+                            {getDocumentCategoryLabel(doc.category)}
+                          </span>
+                          {doc.isMissing ? (
+                            <span className="badge bg-coral-50 text-coral-500">
+                              缺失
+                            </span>
+                          ) : (
+                            <span className="badge bg-jade-50 text-jade-600">
+                              已提交
+                            </span>
+                          )}
+                        </div>
+                        <p className="mt-1.5 text-sm font-medium text-navy-600 truncate">{doc.fileName}</p>
+                        <p className="mt-0.5 text-xs text-navy-300">{formatDate(doc.uploadedAt)}</p>
+                        {doc.isMissing && doc.missingNote && (
+                          <p className="mt-1 text-xs text-coral-500">缺失说明：{doc.missingNote}</p>
+                        )}
+                        {doc.isMissing && (
+                          supplementDocId === doc.id ? (
+                            <div className="mt-3 space-y-2 rounded-lg border border-amber-200 bg-amber-50 p-3">
+                              <input
+                                ref={supplementFileRef}
+                                type="file"
+                                accept="image/*,.pdf,.doc,.docx,.xls,.xlsx"
+                                onChange={handleSupplementFileSelect}
+                                className="hidden"
+                              />
+                              <select
+                                value={supplementCategory}
+                                onChange={(e) => setSupplementCategory(e.target.value as DocumentCategory)}
+                                className="select-field text-sm"
+                              >
+                                {Object.entries(DOCUMENT_CATEGORY_LABELS).map(([key, label]) => (
+                                  <option key={key} value={key}>{label}</option>
+                                ))}
+                              </select>
+                              {supplementFile ? (
+                                <div className="flex items-center gap-2 rounded-lg bg-white p-2 border border-amber-200">
+                                  {supplementFile.type.startsWith('image/') && supplementFileUrl ? (
+                                    <img src={supplementFileUrl} alt="" className="h-10 w-10 rounded object-cover" />
+                                  ) : (
+                                    <div className="h-10 w-10 rounded bg-navy-50 flex items-center justify-center">
+                                      <FileIcon className="h-5 w-5 text-navy-400" />
+                                    </div>
+                                  )}
+                                  <div className="flex-1 min-w-0">
+                                    <p className="text-sm font-medium text-navy-600 truncate">{supplementFile.name}</p>
+                                    <p className="text-xs text-navy-300">{(supplementFile.size / 1024).toFixed(1)} KB</p>
+                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setSupplementFile(null)
+                                      setSupplementFileUrl('')
+                                    }}
+                                    className="p-1 text-navy-300 hover:text-coral-500"
+                                  >
+                                    <Trash2 className="h-4 w-4" />
+                                  </button>
+                                </div>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => supplementFileRef.current?.click()}
+                                  disabled={uploading}
+                                  className="w-full flex items-center justify-center gap-2 py-3 border-2 border-dashed border-amber-300 rounded-lg text-sm text-amber-600 hover:bg-amber-100 transition-colors"
+                                >
+                                  <Upload className="h-4 w-4" />
+                                  {uploading ? '上传中...' : '点击选择文件'}
+                                </button>
+                              )}
+                              <div className="flex gap-2">
+                                <button
+                                  onClick={handleSupplementSubmit}
+                                  disabled={!supplementFile}
+                                  className="btn-amber px-3 py-1.5 text-xs disabled:opacity-50"
+                                >
+                                  提交补件
+                                </button>
+                                <button
+                                  onClick={() => {
+                                    setSupplementDocId(null)
+                                    setSupplementFile(null)
+                                    setSupplementFileUrl('')
+                                    setSupplementCategory('OTHER')
+                                  }}
+                                  className="px-3 py-1.5 text-xs text-navy-400 hover:text-navy-600"
+                                >
+                                  取消
+                                </button>
+                              </div>
+                            </div>
+                          ) : (
+                            <button
+                              onClick={() => {
+                                setSupplementDocId(doc.id)
+                                const missingDoc = claim.documents.find(d => d.id === doc.id)
+                                if (missingDoc) {
+                                  setSupplementCategory(missingDoc.category)
+                                }
+                              }}
+                              className="mt-2 flex items-center gap-1 text-xs font-medium text-amber-600 hover:text-amber-700"
+                            >
+                              <Upload className="h-3 w-3" />
+                              补充上传
+                            </button>
+                          )
+                        )}
                       </div>
-                    ) : (
-                      <button
-                        onClick={() => setSupplementDocId(doc.id)}
-                        className="mt-2 flex items-center gap-1 text-xs font-medium text-amber-600 hover:text-amber-700"
-                      >
-                        <Upload className="h-3 w-3" />
-                        补充上传
-                      </button>
-                    )
-                  )}
-                </div>
-              ))}
+                    </div>
+                  </div>
+                )
+              })}
             </div>
           </div>
 

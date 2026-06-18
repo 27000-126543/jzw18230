@@ -12,6 +12,10 @@ import {
   Search,
   CheckCircle2,
   Clock,
+  Image,
+  FileText,
+  File,
+  AlertTriangle,
 } from 'lucide-react'
 import { useInsuranceStore } from '@/store'
 import type { ClaimStatusType } from '@/types'
@@ -37,6 +41,19 @@ export default function ReviewDetail() {
   const [selectedSpecialist, setSelectedSpecialist] = useState('')
 
   const claim = id ? getClaimById(id) : undefined
+
+  const missingCount = useMemo(
+    () => claim?.documents.filter((d) => d.isMissing).length ?? 0,
+    [claim]
+  )
+  const totalDocCount = claim?.documents.length ?? 0
+  const allDocsComplete = missingCount === 0 && totalDocCount > 0
+
+  const getFileIcon = (type: string) => {
+    if (type.startsWith('image/')) return Image
+    if (type.includes('pdf')) return FileText
+    return File
+  }
 
   const applicant = useMemo(
     () => (claim ? users.find((u) => u.id === claim.userId) : undefined),
@@ -192,6 +209,20 @@ export default function ReviewDetail() {
           </div>
         </div>
 
+        {allDocsComplete && (
+          <div className="mb-6 flex items-center gap-2 rounded-lg border border-jade-400 bg-jade-50 px-4 py-3 text-jade-700 animate-pulse-soft">
+            <FileCheck className="h-5 w-5 flex-shrink-0" />
+            <span className="font-medium">材料已齐全，可进行下一步操作</span>
+          </div>
+        )}
+
+        {missingCount > 0 && (
+          <div className="mb-6 flex items-center gap-2 rounded-lg border border-amber-400 bg-amber-50 px-4 py-3 text-amber-700">
+            <AlertTriangle className="h-5 w-5 flex-shrink-0" />
+            <span className="font-medium">有 {missingCount} 项材料缺失，待申请人补充</span>
+          </div>
+        )}
+
         <div className="grid grid-cols-1 lg:grid-cols-5 gap-6">
           <div className="lg:col-span-3">
             <div className="card">
@@ -204,85 +235,108 @@ export default function ReviewDetail() {
                 </div>
               ) : (
                 <div className="space-y-3">
-                  {claim.documents.map((doc) => (
-                    <div
-                      key={doc.id}
-                      className="flex items-start justify-between p-4 rounded-lg border border-surface-100 hover:border-navy-200 transition-all"
-                    >
-                      <div className="flex-1 min-w-0">
-                        <div className="flex items-center gap-2 mb-1">
-                          <span className="badge bg-surface-100 text-navy-500">
-                            {getDocumentCategoryLabel(doc.category)}
-                          </span>
-                          {doc.isMissing && (
-                            <span className="badge bg-amber-50 text-amber-600">
-                              待补件
-                            </span>
+                  {claim.documents.map((doc) => {
+                    const FileIcon = getFileIcon(doc.fileType)
+                    return (
+                      <div
+                        key={doc.id}
+                        className="flex items-start justify-between p-4 rounded-lg border border-surface-100 hover:border-navy-200 transition-all"
+                      >
+                        <div className="flex items-start gap-3 flex-1 min-w-0">
+                          {doc.fileType.startsWith('image/') && doc.fileUrl ? (
+                            <img
+                              src={doc.fileUrl}
+                              alt={doc.fileName}
+                              className="h-14 w-14 rounded-md object-cover shrink-0 cursor-pointer hover:opacity-80 transition-opacity"
+                              onClick={() => window.open(doc.fileUrl, '_blank')}
+                            />
+                          ) : (
+                            <div className="h-14 w-14 rounded-md bg-navy-50 flex items-center justify-center shrink-0 cursor-pointer hover:bg-navy-100 transition-colors"
+                                 onClick={doc.fileUrl ? () => window.open(doc.fileUrl, '_blank') : undefined}>
+                              <FileIcon className="h-7 w-7 text-navy-400" />
+                            </div>
                           )}
+                          <div className="flex-1 min-w-0">
+                            <div className="flex items-center gap-2 mb-1">
+                              <span className="badge bg-navy-50 text-navy-500">
+                                {getDocumentCategoryLabel(doc.category)}
+                              </span>
+                              {doc.isMissing && (
+                                <span className="badge bg-amber-50 text-amber-600">
+                                  待补件
+                                </span>
+                              )}
+                              {!doc.isMissing && (
+                                <span className="badge bg-jade-50 text-jade-600">
+                                  已通过
+                                </span>
+                              )}
+                            </div>
+                            <p className="text-sm font-medium text-navy-600 truncate">{doc.fileName}</p>
+                            <p className="text-xs text-navy-300 mt-0.5">{formatDate(doc.uploadedAt)}</p>
+                            {doc.isMissing && doc.missingNote && (
+                              <p className="text-xs text-amber-500 mt-1">
+                                缺失原因：{doc.missingNote}
+                              </p>
+                            )}
+                          </div>
                         </div>
-                        <p className="text-sm text-navy-600 truncate">{doc.fileName}</p>
-                        <p className="text-xs text-navy-300 mt-0.5">{formatDate(doc.uploadedAt)}</p>
-                        {doc.isMissing && doc.missingNote && (
-                          <p className="text-xs text-amber-500 mt-1">
-                            缺失原因：{doc.missingNote}
-                          </p>
-                        )}
-                      </div>
-                      <div className="flex items-center gap-2 ml-3 shrink-0">
-                        {missingDocId === doc.id ? (
-                          <div className="flex items-center gap-2">
-                            <input
-                              type="text"
-                              value={missingNote}
-                              onChange={(e) => setMissingNote(e.target.value)}
-                              placeholder="输入缺失说明"
-                              className="input-field text-xs py-1.5 px-2 w-36"
-                              autoFocus
-                              onKeyDown={(e) => {
-                                if (e.key === 'Enter') handleMarkMissing(doc.id)
-                                if (e.key === 'Escape') {
+                        <div className="flex items-center gap-2 ml-3 shrink-0">
+                          {missingDocId === doc.id ? (
+                            <div className="flex items-center gap-2">
+                              <input
+                                type="text"
+                                value={missingNote}
+                                onChange={(e) => setMissingNote(e.target.value)}
+                                placeholder="输入缺失说明"
+                                className="input-field text-xs py-1.5 px-2 w-36"
+                                autoFocus
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') handleMarkMissing(doc.id)
+                                  if (e.key === 'Escape') {
+                                    setMissingDocId(null)
+                                    setMissingNote('')
+                                  }
+                                }}
+                              />
+                              <button
+                                onClick={() => handleMarkMissing(doc.id)}
+                                className="text-xs px-2 py-1.5 bg-amber-500 text-white rounded hover:bg-amber-400 transition-colors"
+                              >
+                                确认
+                              </button>
+                              <button
+                                onClick={() => {
                                   setMissingDocId(null)
                                   setMissingNote('')
-                                }
-                              }}
-                            />
-                            <button
-                              onClick={() => handleMarkMissing(doc.id)}
-                              className="text-xs px-2 py-1.5 bg-amber-500 text-white rounded hover:bg-amber-400 transition-colors"
-                            >
-                              确认
-                            </button>
-                            <button
-                              onClick={() => {
-                                setMissingDocId(null)
-                                setMissingNote('')
-                              }}
-                              className="text-xs px-2 py-1.5 text-navy-300 hover:text-navy-600 transition-colors"
-                            >
-                              取消
-                            </button>
-                          </div>
-                        ) : (
-                          <>
-                            <button
-                              onClick={() => markDocumentReceived(claim.id, doc.id)}
-                              className="flex items-center gap-1 text-xs px-2.5 py-1.5 bg-jade-50 text-jade-600 rounded hover:bg-jade-100 transition-colors"
-                            >
-                              <FileCheck className="w-3.5 h-3.5" />
-                              通过
-                            </button>
-                            <button
-                              onClick={() => setMissingDocId(doc.id)}
-                              className="flex items-center gap-1 text-xs px-2.5 py-1.5 bg-amber-50 text-amber-600 rounded hover:bg-amber-100 transition-colors"
-                            >
-                              <FileX2 className="w-3.5 h-3.5" />
-                              标注缺失
-                            </button>
-                          </>
-                        )}
+                                }}
+                                className="text-xs px-2 py-1.5 text-navy-300 hover:text-navy-600 transition-colors"
+                              >
+                                取消
+                              </button>
+                            </div>
+                          ) : (
+                            <>
+                              <button
+                                onClick={() => markDocumentReceived(claim.id, doc.id)}
+                                className="flex items-center gap-1 text-xs px-2.5 py-1.5 bg-jade-50 text-jade-600 rounded hover:bg-jade-100 transition-colors"
+                              >
+                                <FileCheck className="w-3.5 h-3.5" />
+                                通过
+                              </button>
+                              <button
+                                onClick={() => setMissingDocId(doc.id)}
+                                className="flex items-center gap-1 text-xs px-2.5 py-1.5 bg-amber-50 text-amber-600 rounded hover:bg-amber-100 transition-colors"
+                              >
+                                <FileX2 className="w-3.5 h-3.5" />
+                                标注缺失
+                              </button>
+                            </>
+                          )}
+                        </div>
                       </div>
-                    </div>
-                  ))}
+                    )
+                  })}
                 </div>
               )}
             </div>
